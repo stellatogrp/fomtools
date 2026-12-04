@@ -60,6 +60,7 @@ from fomtools.codegen.proc import DEFAULT_CHECK_TIMEOUT_S, run_check
 from fomtools.codegen.progress import Progress, format_time, verify_numbers
 from fomtools.codegen.report_svg import (
     REPORT_SVG_NAME,
+    _sci,
     remove_report_svg,
     result_report_svg,
     write_report_svg,
@@ -101,7 +102,9 @@ class CodegenResult:
             return f"{name}: code generation FAILED, no verified solver in {self.out_dir}"
         parts = []
         if self.verify:
-            parts.append(f"verified on {self.verify[0]} samples, worst error {self.verify[1]:.1e}")
+            parts.append(
+                f"verified on {self.verify[0]} samples, worst error {_sci(self.verify[1])}"
+            )
         else:
             parts.append("built (verify compared nothing numerically)")
         timing = self.timing
@@ -759,7 +762,11 @@ def _generate_code(
     )
     if translate.success:
         # With the code optimization phase, OPTIMIZATIONS.md shows this card.
-        result.report_svg = write_report_svg(out_dir, result_report_svg(result))
+        # The card is a summary: failing to draw it must not fail a verified run.
+        try:
+            result.report_svg = write_report_svg(out_dir, result_report_svg(result))
+        except Exception as exc:  # noqa: BLE001
+            warnings.warn(f"could not write the report card (report.svg): {exc}", stacklevel=2)
     return result
 
 

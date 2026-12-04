@@ -542,7 +542,7 @@ def report_svg(
         parts are left out.
     rounds : sequence of OptimizationRound
         The rounds of the code optimization phase. A single round that was kept
-        and timed adds nothing to the bars, so it is not drawn.
+        and timed adds nothing to the time dots, so it is not drawn.
     verify : tuple, optional
         ``(samples, worst max-abs error, tolerance)`` of the solver's verify, as
         `fomtools.codegen.progress.verify_numbers` returns it. An error that is
