@@ -394,10 +394,18 @@ One run of the `ista` example on the embedded C target passed `make verify` with
 each profile. With `claude-sandboxed`, one more run with a code optimization
 round passed too, and the agent ran `make profile` and `make bench` inside the
 sandbox. Not tested: the OpenMP target (it runs the same `make` targets, so it is
-expected to work), code optimization with `codex-sandboxed`, Linux, and the CUDA
-target. The CUDA target needs `nvcc` and access to the GPU device, which a
-sandbox may block, so use the default profiles there until you have checked it on
-your machine.
+expected to work), code optimization with `codex-sandboxed`, `codex-sandboxed`
+on Linux, and the CUDA target. The CUDA target needs `nvcc` and access to the GPU
+device, which a sandbox may block, so use the default profiles there until you
+have checked it on your machine.
+
+`claude-sandboxed` was also checked on a Linux login node (RHEL 9, Claude Code
+2.1.332, `bubblewrap` and `socat`). Inside `make` the results match the macOS
+column, with one difference: a directory on the deny list is replaced by an empty
+one, so `ls ~/.ssh` succeeds but shows no entries. `~/.config` stays readable. A
+real translation run and a real code optimization run both passed. Codex CLI
+0.172.0 accepts the `codex-sandboxed` profile (checked with `codex sandbox`, no
+model).
 
 ## Using the generated solver
 
