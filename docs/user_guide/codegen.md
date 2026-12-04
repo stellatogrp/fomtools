@@ -505,12 +505,14 @@ The wrapper and a built library deployed without the sources load with a warning
 a `libfomsolver` left over from before a regeneration is not used silently.
 `build_lib` always rebuilds, and writes `libfomsolver.build.json` next to the
 library: the hash of the library and of the sources it compiled. With that stamp
-the comparison is by content. A library built by hand with `make lib` has no
-stamp. It loads without a warning unless a recorded source is newer than the
-library file, which is the only evidence left. A stale library raises an error
-that names the sources; rebuild it with `build_lib` or `make lib`, or pass
-`allow_unverified=True` to get a warning instead. A directory without a
-verification record has no list of sources, so its library is not checked.
+the comparison is by content: a stale library raises an error that names the
+sources; rebuild it with `build_lib` or `make lib`, or pass
+`allow_unverified=True` to get a warning instead. A library built by hand with
+`make lib` has no stamp, so only file times are left. It loads without a warning
+unless a recorded source is newer than the library file, and then with a warning,
+never an error, since file times alone prove little. Building with `build_lib`
+writes the stamp and avoids the warning. A directory without a verification
+record has no list of sources, so its library is not checked.
 
 ## Performance: timing, profiling, and the code optimization phase
 
@@ -606,7 +608,8 @@ is one minus their median. The *noise* is twice their median absolute deviation
 
 The 2% cap in round 1 bounds the loss that noisy timings can let through. A
 band that only follows the noise would keep a rewrite that is really 5% slower
-in about 1 comparison in 4 when single timings vary by 2%.
+in about 1 comparison in 4 when single timings vary by 2%. A rewrite exactly 2%
+slower is kept; one slower by more than 2% is reverted however large the noise.
 
 A rewrite that is not kept, or fails verification, is reverted, and the phase
 ends. A kept round whose gain is below `agent_optimize_min_gain`, or inside the
@@ -615,7 +618,9 @@ five pairs put the median ratio outside the noise band on a given side in fewer
 than 1 comparison in 10 (the old rule kept such a later round half the time); a
 gain of three times the run-to-run noise of one timing is detected about 9 times
 in 10. A line `not measurably faster` in the verbose output marks a rewrite whose
-median time was lower, but by less than the noise. A round with fewer than four
+median time was lower, but by less than the noise. In round 1 the line says
+whether the rewrite was measurably slower or was reverted by the 2% cap rather
+than by the noise. Gain and noise print as percentages. A round with fewer than four
 pairs of successful runs is not kept: too few to estimate the noise.
 
 `OPTIMIZATIONS.md` reports each side as `median ± MAD (fastest to slowest)`, next
@@ -737,6 +742,9 @@ grow with the parameter dimension. The reported "worst max-abs error over N
 samples" and the manifest count them, so a default run reports up to 16 samples.
 The recorded outputs on this page that show 8 predate the edge cases.
 `CodegenConfig(verify_edge_samples=False)` restores the random draws alone.
+The edge samples are verify-only: the benchmark and profile binaries
+(`make bench`, `make profile`) cycle over the random draws alone, so a vertex
+that runs to the iteration limit does not change the timed workload.
 
 A vertex of the box can be an instance with no solution. With CVXPYgen, for
 example, the box holds the propagated bounds of `q`, `b` and `u`, and its corners

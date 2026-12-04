@@ -105,6 +105,9 @@ def decode_stream(stream) -> str:
 def popen_in_session(cmd: list[str], **kwargs) -> subprocess.Popen:
     """Start ``cmd`` in its own session, with text pipes for its output.
 
+    The pipes decode UTF-8 and replace invalid bytes, so a check or agent that
+    prints arbitrary bytes still gives a result instead of ``UnicodeDecodeError``.
+
     Its own session, so `kill_group` ends it together with what it started. The
     child inherits this thread's signal mask, and some imports block SIGINT and
     SIGTERM (``import cvxpygen`` does), so it is started with an empty mask and
@@ -121,7 +124,8 @@ def popen_in_session(cmd: list[str], **kwargs) -> subprocess.Popen:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            errors="replace",  # a tool may print bytes that are not valid text
+            encoding="utf-8",
+            errors="replace",  # invalid output must fail the check, not raise
             start_new_session=True,
             **kwargs,
         )

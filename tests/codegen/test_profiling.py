@@ -125,6 +125,32 @@ def test_code_optimization_loop_records_timing_and_reverifies(tmp_path, requires
     assert "Profiling breakdown" in s
 
 
+def test_not_kept_log_line():
+    """The revert log formats gain and noise as percentages and names the cause."""
+    from types import SimpleNamespace
+
+    from fomtools.codegen.generate import _not_kept_log
+    from fomtools.codegen.harness import BenchStats
+
+    def line(ratios, first_round=True):
+        ratio = BenchStats.of(ratios) if ratios else None
+        gain = 1.0 - ratio.median if ratio else None
+        noise = 2 * ratio.mad if ratio else None
+        rec = SimpleNamespace(gain=gain, noise=noise, us_after=1.1, us_before=1.0)
+        return _not_kept_log(rec, ratio, first_round=first_round)
+
+    capped = line([0.945, 0.985, 1.025, 1.065, 1.105])  # 2.5% loss, noise 8%
+    assert "gain -2.50%" in capped and "noise ±8.00%" in capped
+    assert "the cap of round 1, not the noise" in capped
+    slower = line([1.09, 1.095, 1.1, 1.105, 1.11])  # 10% loss, small noise
+    assert "gain -10.00%" in slower and "measurably slower" in slower
+    assert "cap" not in slower
+    assert "not measurably faster" in line([1.0] * 5, first_round=False)
+    missing = line(None)
+    assert "could not be measured" in missing and "gain n/a" in missing
+    assert "noise n/a" in missing
+
+
 def test_optimization_perf_gate_logic():
     """The keep/revert decision: keep the optimized solver only if not slower (within noise)."""
     from fomtools.codegen.generate import optimization_is_faster
@@ -166,6 +192,12 @@ def test_optimization_perf_gate_logic():
     assert not keep(noisy_loss, before)
     assert not keep([95.0, 99.0, 103.0, 107.0, 111.0], before)  # 3% loss, same spread
     assert keep([93.0, 97.0, 101.0, 105.0, 109.0], before)  # 1% loss: under the cap -> keep
+    # The cap is 2%, pinned from both sides with a large noise band (MAD 0.04).
+    assert keep([93.8, 97.8, 101.8, 105.8, 109.8], before)  # 1.8% loss -> keep
+    assert not keep([94.5, 98.5, 102.5, 106.5, 110.5], before)  # 2.5% loss -> revert
+    # Exactly 2% is kept, although 1 - 1.02 rounds to just below -0.02.
+    assert keep([94.0, 98.0, 102.0, 106.0, 110.0], before)
+    assert not keep(2.04, 2.0)  # 2% loss without noise: a measured loss
     # An equal-speed rewrite within small noise is still kept (MAD 0.002, band 0.004).
     assert keep([99.6, 99.8, 100.0, 100.2, 100.4], before)
     assert keep([99.9, 100.1, 100.3, 100.5, 100.7], before)  # 0.3% loss, inside the band

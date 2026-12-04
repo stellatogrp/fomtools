@@ -289,7 +289,8 @@ def _round_lines(rounds: list[dict]) -> list[str]:
             "absolute deviation, with the fastest and slowest run. The gain is one minus the "
             "median of the paired ratios after/before, and the noise is twice their median "
             "absolute deviation. A round is kept when its gain exceeds the noise; round 1 is "
-            "kept unless it is slower by more than the noise.",
+            "kept unless it is slower by more than the noise or more than 2%, whichever is "
+            "smaller (`FIRST_ROUND_MAX_LOSS`).",
         ]
     return lines + [""]
 
