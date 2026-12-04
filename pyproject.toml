@@ -102,7 +102,7 @@ exclude = ["test"]
 
 [tool.pytest.ini_options]
 markers = [
-    "agent: requires the real Claude coding agent (FOMTOOLS_CODEGEN_AGENT=1); skipped in CI",
+    "agent: requires a real coding agent CLI (FOMTOOLS_CODEGEN_AGENT=1); skipped in CI",
     "requires_compiler: requires a C compiler to build generated solvers",
 ]
 

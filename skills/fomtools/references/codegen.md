@@ -184,6 +184,8 @@ reciprocals). Override with `CodegenConfig(solve_method="LDLT"/"LU"/"CG")`.
 - Real agents: Claude (default), Codex, Pi, Cursor, or custom CLI agents from `~/.config/fomtools/agents.yaml` (or `$FOMTOOLS_CODEGEN_AGENTS`).
 - Without `driver=`, the default agent CLI runs (`claude`, or `FOMTOOLS_CODEGEN_BACKEND`); it must be installed and logged in. Set `FOMTOOLS_CODEGEN_AGENT=0` (or `false`, `no`, `off`) to disable real agents (a call without a driver then raises `RuntimeError`).
 - Select backend: `FOMTOOLS_CODEGEN_BACKEND=claude`; select its model with `FOMTOOLS_CODEGEN_MODEL`
+- `FOMTOOLS_CUDA_RUN=1|0` forces or disables GPU execution of the CUDA checks (default: detect with `nvidia-smi`). Without a GPU, `make verify` for the CUDA target only compiles.
+- Check the machine first with `fomtools-codegen --doctor` (or `from fomtools.codegen import doctor; doctor()`): it reports the C compiler, `make`, OpenMP, `nvcc`/GPU/cuDSS and agent CLIs; it never calls a model.
 
 ### Time budgets and retries
 
@@ -238,6 +240,7 @@ fomtools-codegen --module mymodule.py --out out/custom --driver agent
 #   --optimize-min-gain F   Stop when a round gains less than F (default 0.02)
 #   --driver stub      No model; pair with --golden <solver source>
 #   --agent NAME       Select the agent backend
+#   --doctor           Report compiler, make, OpenMP, CUDA and agent CLIs, then exit
 #   --model NAME       Model for the agent CLI (default: FOMTOOLS_CODEGEN_MODEL)
 ```
 
