@@ -612,7 +612,7 @@ def _generate_code(
     """`generate_code`'s body; ``progress`` is closed by the caller, also on error."""
     config = config or CodegenConfig()
     # Absolute: the checks run binaries by path with the output dir as their cwd.
-    out_dir = Path(out_dir).resolve()
+    out_dir = Path(out_dir).absolute()
     progress.start("extract + scaffold")
 
     ir = extract_fom_ir(
@@ -938,7 +938,7 @@ def run_code_optimization(
         code_optimization_instructions,
     )
 
-    out_dir = Path(out_dir).resolve()
+    out_dir = Path(out_dir).absolute()
     editable = tuple(target.optimization_editable_paths())
     progress = progress or Progress(False)
 

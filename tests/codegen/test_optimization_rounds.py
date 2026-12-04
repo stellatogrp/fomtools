@@ -274,6 +274,42 @@ def test_run_code_optimization_on_a_copy(tmp_path, monkeypatch, requires_compile
     assert opt.optimizations_md and opt.optimizations_md.exists()
 
 
+@pytest.mark.requires_compiler
+def test_run_code_optimization_with_a_relative_dir(tmp_path, monkeypatch, requires_compiler):
+    """The benchmarks and the profile run a binary from inside the output dir, so a
+    relative output dir must be made absolute first (real timing, nothing faked)."""
+    import shutil
+
+    from fomtools.codegen.harness import TimingReport
+
+    case = build_ista(max_iters=50)
+    emitted = tmp_path / "translated_only"
+    first = generate_code(
+        case["verifier"],
+        case["next_state"],
+        emitted,
+        config=case["config"],
+        driver=StubAgentDriver(GOLDEN),
+        name="ista",
+        profile=False,
+    )
+    shutil.copytree(emitted, tmp_path / "out" / "copy")
+    monkeypatch.chdir(tmp_path)
+    timing = TimingReport()
+    opt = gen.run_code_optimization(
+        first.ir,
+        first.target,
+        Path("out") / "copy",
+        ScriptedDriver(["r1"]),
+        case["config"].model_copy(update={"agent_optimize_rounds": 1}),
+        profile=True,
+        timing=timing,
+    )
+    assert opt.translated_us and timing.c_initial_us and timing.c_final_us
+    assert timing.profile
+    assert opt.optimizations_md and opt.optimizations_md.is_absolute()
+
+
 class ReportingDriver(ScriptedDriver):
     """A scripted driver whose rounds each end with a summary naming what a rule
     blocked."""
