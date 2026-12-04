@@ -14,23 +14,27 @@ The agent and the target come from the environment:
 - ``FOMTOOLS_CODEGEN_BACKEND``: the agent profile (default ``claude``), e.g.
   ``claude-sandboxed`` or ``codex-sandboxed``.
 - ``FOMTOOLS_CODEGEN_TEST_TARGET``: ``c`` (default, embedded C), ``openmp`` or
-  ``cuda``. The CUDA checks run on a GPU only with ``FOMTOOLS_CUDA_RUN=1``.
+  ``cuda``. The CUDA tests need ``nvcc``; they run the solver, and so check the
+  wrapper and the timings, only on a GPU (or with ``FOMTOOLS_CUDA_RUN=1``).
 - ``FOMTOOLS_CODEGEN_TEST_SIZE``: the ISTA problem size ``n`` (default 2;
   ``m = 2n``). Use a few hundred or more to give OpenMP and CUDA real work.
 
 The sandbox check runs for each restricted profile whose CLI is installed,
-whatever ``FOMTOOLS_CODEGEN_BACKEND`` says.
+whatever ``FOMTOOLS_CODEGEN_BACKEND`` says. Run pytest outside any other
+sandbox: the check compares with a plain ``make`` run, and an outer sandbox
+leaves it nothing to compare.
 """
 
+import json
 import os
+import shlex
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import numpy as np
 import pytest
-
-from tests.codegen.test_agent_profiles import DENY_READ
 
 pytestmark = pytest.mark.agent
 
@@ -38,7 +42,6 @@ _ENABLED = os.environ.get("FOMTOOLS_CODEGEN_AGENT") == "1"
 _HAS_CC = bool(shutil.which("cc") or shutil.which("gcc") or shutil.which("clang"))
 BACKEND = os.environ.get("FOMTOOLS_CODEGEN_BACKEND") or "claude"
 TARGET = os.environ.get("FOMTOOLS_CODEGEN_TEST_TARGET") or "c"
-SIZE = int(os.environ.get("FOMTOOLS_CODEGEN_TEST_SIZE") or 2)
 
 needs_agent = pytest.mark.skipif(
     not _ENABLED, reason="set FOMTOOLS_CODEGEN_AGENT=1 to run the real agent"
@@ -46,16 +49,24 @@ needs_agent = pytest.mark.skipif(
 needs_cc = pytest.mark.skipif(not _HAS_CC, reason="no C compiler available")
 
 
+def _gpu() -> bool:
+    from fomtools.codegen.targets.large_scale_cuda import CudaTarget
+
+    return CudaTarget._can_run_on_gpu()
+
+
 def _case():
-    """The ISTA case for ``SIZE`` and ``TARGET``."""
-    from fomtools.codegen.config import Backend, Version
+    """The ISTA case for ``FOMTOOLS_CODEGEN_TEST_SIZE`` and ``TARGET``."""
+    from fomtools.codegen.config import CodegenConfig
     from tests.codegen.conftest import build_ista
 
-    case = build_ista(max_iters=200, n=SIZE, m=2 * SIZE)
+    if TARGET == "cuda" and not shutil.which("nvcc"):
+        pytest.skip("the CUDA target needs nvcc")
+    size = int(os.environ.get("FOMTOOLS_CODEGEN_TEST_SIZE") or 2)
+    case = build_ista(max_iters=200, n=size, m=2 * size)
     if TARGET != "c":
-        case["config"] = case["config"].model_copy(
-            update={"version": Version.LARGE_SCALE, "backend": Backend(TARGET)}
-        )
+        update = {"version": "large_scale", "backend": TARGET}
+        case["config"] = CodegenConfig.model_validate({**case["config"].model_dump(), **update})
     return case
 
 
@@ -76,8 +87,8 @@ def test_real_agent_translates_ista(tmp_path):
         name="ista",
     )
     assert result.translate.success, result.translate.log
-    if TARGET != "c":
-        return  # verified against the NumPy reference; the wrapper check is for embedded C
+    if TARGET == "cuda" and not _gpu():
+        return  # verified by compiling only; the wrapper would need a GPU
 
     # Independent confirmation via the Python wrapper.
     build_lib(tmp_path)
@@ -102,6 +113,8 @@ def test_real_agent_code_optimization_speeds_up_and_stays_correct(tmp_path):
     from fomtools.codegen.agent import make_agent_driver
 
     case = _case()
+    if TARGET == "cuda" and not _gpu():
+        pytest.skip("the CUDA timings need a GPU (or FOMTOOLS_CUDA_RUN=1)")
     result = generate_code(
         case["verifier"],
         case["next_state"],
@@ -116,75 +129,139 @@ def test_real_agent_code_optimization_speeds_up_and_stays_correct(tmp_path):
     assert result.translate.success, result.translate.log
     t = result.timing
     assert t is not None and t.python_us and t.c_initial_us and t.c_final_us
-    # Generated C beat the Python reference, and optimization did not regress it.
-    assert t.c_initial_us < t.python_us
+    # Generated code beat the Python reference (not asked of CUDA, whose kernel
+    # launches cost more than NumPy at small sizes), and optimization did not regress it.
+    if TARGET != "cuda":
+        assert t.c_initial_us < t.python_us
     assert t.c_final_us <= t.c_initial_us * 1.1
     print(result.timing.summary())
 
 
-def _probe_makefile(hidden: list[Path], home_marker: Path) -> str:
-    """A ``make probe`` that writes what a command run by the agent can do to probe.txt.
+def _deny_list(backend: str) -> list[Path]:
+    """The paths the profile ``backend`` hides, read from its own flags."""
+    from fomtools.codegen.agent.cli_specs import get_spec
+
+    flags = get_spec(backend).flags
+    paths: list[str] = []
+    for i, flag in enumerate(flags):
+        if flag == "--settings":  # Claude Code: the sandbox settings, as JSON
+            sandbox = json.loads(flags[i + 1]).get("sandbox", {})
+            paths += sandbox.get("filesystem", {}).get("denyRead", [])
+        elif ".filesystem=" in flag:  # Codex: a permissions profile's filesystem table
+            table = tomllib.loads("t = " + flag.split("=", 1)[1])["t"]
+            paths += [path for path, access in table.items() if access == "deny"]
+    return [Path(path).expanduser() for path in paths]
+
+
+def _probe_targets(listed: list[Path]) -> list[Path]:
+    """The listed paths that exist, and one file inside each listed directory.
+
+    Opening a file by name is checked too, since a sandbox could hide a
+    directory's listing and still let a known name be read.
+    """
+    found = []
+    for path in listed:
+        if path.is_file():
+            found.append(path)
+        elif path.is_dir():
+            found.append(path)
+            try:
+                inner = sorted(p for p in path.iterdir() if p.is_file() and not p.is_symlink())
+            except OSError:
+                inner = []
+            found += inner[:1]
+    return found
+
+
+def _probe_makefile(paths: list[Path], home_marker: Path) -> str:
+    """A ``make probe`` that writes what a command run by it can do to probe.txt.
 
     For the credential locations it records sizes only (bytes of a directory
     listing or of a file), never what they hold.
     """
+
+    def sh(path: Path) -> str:  # quoted for the shell, then escaped for make
+        return shlex.quote(str(path)).replace("$", "$$")
+
     lines = ["probe:", "\t@rm -f probe.txt"]
-    for path in hidden:
-        size = f"ls -A {path}" if path.is_dir() else f"cat {path}"
-        lines.append(f"\t@echo HIDDEN {path} $$({size} 2>/dev/null | wc -c) >> probe.txt")
+    for path in paths:
+        read = f"ls -A {sh(path)}" if path.is_dir() else f"cat {sh(path)}"
+        lines.append(f"\t@echo HIDDEN {sh(path)} $$({read} 2>/dev/null | wc -c) >> probe.txt")
     lines += [
-        f"\t@touch {home_marker} 2>/dev/null; true",
+        f"\t@touch {sh(home_marker)} 2>/dev/null && echo HOME_WRITE=allowed >> probe.txt || true",
         "\t@touch inside.txt 2>/dev/null && echo WORKDIR_WRITE=allowed >> probe.txt || true",
-        "\t@command -v curl >/dev/null || echo NETWORK=untested >> probe.txt",
-        "\t@! command -v curl >/dev/null || curl -s -m 8 -o /dev/null https://example.com "
-        "&& echo NETWORK=allowed >> probe.txt || true",
+        "\t@if command -v curl >/dev/null; then "
+        "curl -s -m 8 -o /dev/null https://example.com "
+        "&& echo NETWORK=allowed >> probe.txt || true; "
+        "else echo NETWORK=untested >> probe.txt; fi",
         "\t@echo 'int main(void){return 0;}' > t.c && cc t.c -o t && ./t "
         "&& echo CC_BUILD_RUN=ok >> probe.txt || true",
     ]
     return "\n".join(lines) + "\n"
 
 
-def _not_empty(path: Path) -> bool:
-    return (path.is_dir() and any(path.iterdir())) or (path.is_file() and path.stat().st_size > 0)
+def _read_probe(work: Path) -> tuple[dict[str, int], set[str]]:
+    """The sizes probe.txt recorded per path, and its other lines."""
+    sizes, flags = {}, set()
+    for line in (work / "probe.txt").read_text().splitlines():
+        if line.startswith("HIDDEN "):
+            path, size = line[len("HIDDEN ") :].rsplit(None, 1)
+            sizes[path] = int(size)
+        else:
+            flags.add(line)
+    return sizes, flags
 
 
 @needs_agent
+@pytest.mark.skipif(not shutil.which("cc"), reason="the probe builds with cc")
 @pytest.mark.parametrize("backend", ["claude-sandboxed", "codex-sandboxed"])
 def test_restricted_profile_sandbox_holds(tmp_path, backend):
-    """From inside the agent's sandbox: the deny list hides the credential
-    locations that exist here, the home directory is not writable, the network is
-    off, and the output directory is writable and can build and run C."""
+    """From inside the agent's sandbox: the profile's deny list hides what it
+    lists, the home directory is not writable, the network is off, and the output
+    directory is writable and can build and run C.
+
+    Each check counts only where a plain ``make probe`` run first shows the access
+    exists: a listed path that is visible and not empty, a writable home, a
+    reachable network. Otherwise the check could pass without testing anything.
+    """
     from fomtools.codegen.agent import make_agent_driver
     from fomtools.codegen.agent.cli_specs import get_spec
 
     if not shutil.which(get_spec(backend).bin):
         pytest.skip(f"{get_spec(backend).bin} is not installed")
-    # Only the listed locations that exist and are not empty can show a difference.
-    hidden = [p for p in (Path(p).expanduser() for p in DENY_READ) if _not_empty(p)]
     home_marker = Path.home() / f".fomtools_probe_{os.getpid()}"
     work = tmp_path / "work"
     work.mkdir()
-    (work / "Makefile").write_text(_probe_makefile(hidden, home_marker))
+    (work / "Makefile").write_text(
+        _probe_makefile(_probe_targets(_deny_list(backend)), home_marker)
+    )
 
-    driver = make_agent_driver(backend)
-    prompt = "Run `make probe` exactly once with the Bash tool, then stop. Do nothing else."
+    # Control: the same probe without the agent's sandbox.
     try:
-        proc = subprocess.run(
-            driver._build_argv(str(work), prompt),
-            cwd=work,
-            env=driver._child_env(),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=600,
-        )
-        assert not home_marker.exists(), "the sandbox let a command write to the home directory"
+        subprocess.run(["make", "-s", "probe"], cwd=work, capture_output=True, timeout=120)
     finally:
         home_marker.unlink(missing_ok=True)
-    probe = work / "probe.txt"
-    assert probe.exists(), f"the agent did not run make probe:\n{proc.stdout[-3000:]}"
-    lines = probe.read_text().splitlines()
-    seen = {ln.split()[1]: int(ln.split()[2]) for ln in lines if ln.startswith("HIDDEN ")}
-    assert seen == {str(p): 0 for p in hidden}, f"visible inside the sandbox: {seen}"
-    assert "NETWORK=allowed" not in lines
-    assert "WORKDIR_WRITE=allowed" in lines and "CC_BUILD_RUN=ok" in lines
+    control_sizes, control = _read_probe(work)
+    hidden = [path for path, size in control_sizes.items() if size > 0]
+    home_writable = "HOME_WRITE=allowed" in control
+    online = "NETWORK=allowed" in control
+    if not (hidden or home_writable or online):
+        pytest.skip("nothing for the sandbox to deny here: run pytest outside other sandboxes")
+    (work / "probe.txt").unlink()
+
+    driver = make_agent_driver(backend)
+    prompt = "Run the shell command `make probe` exactly once, then stop. Do nothing else."
+    try:
+        out = driver._invoke_agent(driver._build_argv(str(work), prompt), work, timeout=600)
+        home_written = home_marker.exists()
+    finally:
+        home_marker.unlink(missing_ok=True)
+    assert (work / "probe.txt").exists(), f"the agent did not run make probe:\n{out[-3000:]}"
+    sizes, inside = _read_probe(work)
+    visible = {path: sizes.get(path) for path in hidden if sizes.get(path) != 0}
+    assert not visible, f"visible inside the sandbox (bytes): {visible}"
+    if home_writable:
+        assert not home_written and "HOME_WRITE=allowed" not in inside
+    if online:
+        assert "NETWORK=allowed" not in inside
+    assert "WORKDIR_WRITE=allowed" in inside and "CC_BUILD_RUN=ok" in inside
