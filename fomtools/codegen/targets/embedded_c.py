@@ -35,7 +35,7 @@ from fomtools.codegen.ir import (
 )
 from fomtools.codegen.kernel_rules import strip_c_comments_and_strings
 from fomtools.codegen.objective import objective_c_params, objective_c_source
-from fomtools.codegen.oracle import ReferenceOracle
+from fomtools.codegen.oracle import ReferenceOracle, edge_param_values, finite_box
 from fomtools.codegen.targets.base import TargetDescriptor, objective_violations
 
 
@@ -1572,16 +1572,28 @@ class EmbeddedCTarget(TargetDescriptor):
         return "\n".join(out)
 
     # -- verify ------------------------------------------------------------
-    def _sample_params(self, ir: FomIR) -> tuple[dict[str, np.ndarray], list[dict]]:
+    def _sample_param_values(self, ir: FomIR) -> list[dict[str, np.ndarray]]:
+        """Parameter values of the end-to-end check: random draws, then edge cases.
+
+        The random draws come first and from their own generator, so the edge
+        samples (`edge_param_values`) change neither their values nor their
+        indices.
+        """
         rng = np.random.default_rng(self.config.seed)
-        oracle = ReferenceOracle(ir)
-        samples = []
+        values = []
         for _ in range(self.config.num_verify_samples):
             pvals = {}
             for p in ir.params:
-                lo = np.where(np.isfinite(p.lb), p.lb, -1.0)
-                hi = np.where(np.isfinite(p.ub), p.ub, 1.0)
-                pvals[p.name] = rng.uniform(lo, hi)
+                pvals[p.name] = rng.uniform(*finite_box(p.lb, p.ub))
+            values.append(pvals)
+        if self.config.verify_edge_samples:
+            values += edge_param_values(ir.params, seed=self.config.seed + 5, existing=values)
+        return values
+
+    def _sample_params(self, ir: FomIR) -> list[dict]:
+        oracle = ReferenceOracle(ir)
+        samples = []
+        for pvals in self._sample_param_values(ir):
             res = oracle.solve(param_values=pvals)
             samples.append(
                 {
@@ -2383,6 +2395,8 @@ class EmbeddedCTarget(TargetDescriptor):
     def _verify_data(self, ir: FomIR) -> str:
         samples = self._sample_params(ir)
         n = len(samples)
+        # Benchmark workload: the random draws only (all samples if there are none).
+        n_random = min(self.config.num_verify_samples, n) or n
         lines = [
             "#ifndef FOM_VERIFY_DATA_H",
             "#define FOM_VERIFY_DATA_H",
@@ -2390,6 +2404,9 @@ class EmbeddedCTarget(TargetDescriptor):
             '#include "fom_workspace.h"',
             "",
             f"#define FOM_NUM_SAMPLES {n}",
+            "/* The random draws come first; the edge samples after them are verify-only:",
+            "   the benchmark and profile binaries cycle over the random ones alone. */",
+            f"#define FOM_NUM_RANDOM_SAMPLES {n_random}",
             "",
         ]
         for p in ir.params:
@@ -2763,7 +2780,7 @@ class EmbeddedCTarget(TargetDescriptor):
         for p in ir.params:
             set_params.append(
                 f"        for (j = 0; j < FOM_PARAM_{p.name.upper()}_DIM; ++j)\n"
-                f"            params.{p.name}[j] = FOM_VERIFY_{p.name.upper()}[s % FOM_NUM_SAMPLES][j];"
+                f"            params.{p.name}[j] = FOM_VERIFY_{p.name.upper()}[s % FOM_NUM_RANDOM_SAMPLES][j];"
             )
         set_block = "\n".join(set_params)
         return "\n".join(
@@ -2780,7 +2797,9 @@ class EmbeddedCTarget(TargetDescriptor):
                 "   timed solving (at least FOM_BENCH_MIN_SOLVES, at most",
                 "   FOM_BENCH_MAX_SOLVES). Timing by duration, not by count, keeps a fast",
                 "   solver's mean from resting on a few milliseconds of noise and a slow",
-                "   one from using up a caller's time budget. Prints a parseable BENCH",
+                "   one from using up a caller's time budget. It cycles over the random",
+                "   verify samples only (FOM_NUM_RANDOM_SAMPLES): the edge samples check",
+                "   correctness and are not part of the timed workload. Prints a parseable BENCH",
                 "   line and, when built with -DFOM_PROFILE, a per-region PROF breakdown. */",
                 "#define FOM_BENCH_MAX_SOLVES 100000000",
                 "#define FOM_BENCH_MIN_SOLVES 5",
@@ -2800,9 +2819,9 @@ class EmbeddedCTarget(TargetDescriptor):
                 "    fom_set_default_settings(&settings);",
                 "    fom_setup(&work, &settings);",
                 "",
-                "    /* warmup: every sample once, then until FOM_BENCH_WARMUP_NS has passed */",
+                "    /* warmup: every random sample once, then until FOM_BENCH_WARMUP_NS has passed */",
                 "    double warm0 = fom_now_ns();",
-                "    for (s = 0; s < FOM_NUM_SAMPLES || (argc <= 1 && fom_now_ns() - warm0 < FOM_BENCH_WARMUP_NS); ++s) {",
+                "    for (s = 0; s < FOM_NUM_RANDOM_SAMPLES || (argc <= 1 && fom_now_ns() - warm0 < FOM_BENCH_WARMUP_NS); ++s) {",
                 set_block,
                 "        fom_update_params(&work, &params);",
                 "        fom_solve(&work);",
