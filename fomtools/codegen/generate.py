@@ -1065,8 +1065,8 @@ def run_code_optimization(
         target.scaffold(ir, out_dir)
         raise
     finally:
-        write_editable(best)
         remove_manifest(out_dir)  # none that an agent wrote while it worked
+        write_editable(best)
 
     if rounds:
         progress.round(rounds[-1])

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import shutil
 import statistics
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -290,12 +291,25 @@ def build_lib(
     """
     workdir = Path(workdir)
     check_manifest(workdir, allow_unverified)
+    # The platform's own extension first, as the generated wrapper loads it.
+    names = ["libfomsolver.so", "libfomsolver.dylib"]
+    if sys.platform == "darwin":
+        names.reverse()
+    cands = [workdir / name for name in names]
+
+    def mtimes():
+        return [c.stat().st_mtime_ns if c.is_file() else None for c in cands]
+
+    before = mtimes()
     proc = run_check(["make", make_target], workdir, timeout_s)
     if proc.returncode != 0:
         raise RuntimeError(f"library build failed:\n{proc.stdout}\n{proc.stderr}")
-    for name in ("libfomsolver.dylib", "libfomsolver.so"):
-        cand = workdir / name
-        if cand.exists():
-            write_library_stamp(workdir, cand)
-            return cand
-    raise RuntimeError("library build reported success but no library file was found")
+    after = mtimes()
+    # Prefer a library this build wrote over one left from an earlier build.
+    built = [c for c, b, a in zip(cands, before, after) if a is not None and a != b]
+    existing = [c for c, a in zip(cands, after) if a is not None]
+    if not (built or existing):
+        raise RuntimeError("library build reported success but no library file was found")
+    library = (built or existing)[0]
+    write_library_stamp(workdir, library)
+    return library
