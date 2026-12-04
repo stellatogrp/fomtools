@@ -309,12 +309,14 @@ The wrapper and a built library deployed without the sources load with a warning
 a `libfomsolver` left over from before a regeneration is not used silently.
 `build_lib` always rebuilds, and writes `libfomsolver.build.json` next to the
 library: the hash of the library and of the sources it compiled. With that stamp
-the comparison is by content. A library built by hand with `make lib` has no
-stamp. It loads without a warning unless a recorded source is newer than the
-library file, which is the only evidence left. A stale library raises an error
-that names the sources; rebuild it with `build_lib` or `make lib`, or pass
-`allow_unverified=True` to get a warning instead. A directory without a
-verification record has no list of sources, so its library is not checked.
+the comparison is by content: a stale library raises an error that names the
+sources; rebuild it with `build_lib` or `make lib`, or pass
+`allow_unverified=True` to get a warning instead. A library built by hand with
+`make lib` has no stamp, so only file times are left. It loads without a warning
+unless a recorded source is newer than the library file, and then with a warning,
+never an error, since file times alone prove little. Building with `build_lib`
+writes the stamp and avoids the warning. A directory without a verification
+record has no list of sources, so its library is not checked.
 
 ## Performance: timing, profiling, and the code optimization phase
 

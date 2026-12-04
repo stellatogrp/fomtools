@@ -7,6 +7,7 @@ sources and no record; and every load path checks the directory against it.
 
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import subprocess
@@ -21,7 +22,7 @@ from fomtools.codegen import generate as gen
 from fomtools.codegen.agent.driver import AgentDriver, AgentResult
 from fomtools.codegen.cli import main as cli_main
 from fomtools.codegen.harness import build_lib
-from fomtools.codegen.manifest import MANIFEST_NAME, STAMP_NAME, check_manifest
+from fomtools.codegen.manifest import MANIFEST_NAME, STAMP_NAME, check_library, check_manifest
 from tests.codegen.conftest import build_ista
 
 GOLDEN = Path(__file__).parent / "golden" / "ista" / "embedded_c" / "fom_solver.c"
@@ -326,10 +327,10 @@ def test_a_hand_built_library_without_a_stamp_is_checked_by_age(tmp_path, requir
     _load_silently(tmp_path)  # newer than every source
 
     _generate(tmp_path, max_iters=60)
-    with pytest.raises(RuntimeError, match="has no build stamp and is older than "):
-        _wrapper(tmp_path).Solver()
-    with pytest.warns(UserWarning, match="has no build stamp and is older than "):
-        _wrapper(tmp_path).Solver(allow_unverified=True)
+    # File times alone never refuse a library: older than a source only warns.
+    for allow_unverified in (False, True):
+        with pytest.warns(UserWarning, match="has no build stamp and is older than .*file times"):
+            _wrapper(tmp_path).Solver(allow_unverified=allow_unverified)
 
     subprocess.run(["make", "lib"], cwd=tmp_path, check=True, capture_output=True)
     _load_silently(tmp_path)
@@ -354,3 +355,10 @@ def test_no_stamp_is_written_or_kept_without_a_record(tmp_path, requires_compile
     build_lib(tmp_path)  # no list of sources to stamp
     assert not (tmp_path / STAMP_NAME).exists()
     _wrapper(tmp_path).Solver()  # warned about the record; the library is not checked
+
+
+def test_the_checks_embedded_in_the_wrapper_use_the_module_file_names():
+    # The wrapper carries their source, so they spell the names out instead of importing them.
+    assert MANIFEST_NAME in inspect.getsource(check_manifest)
+    assert STAMP_NAME in inspect.getsource(check_library)
+    assert MANIFEST_NAME in inspect.getsource(check_library)
