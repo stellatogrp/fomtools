@@ -356,6 +356,18 @@ def test_a_run_writes_the_card_and_a_rerun_replaces_it(tmp_path, requires_compil
 
 
 @pytest.mark.requires_compiler
+def test_a_card_that_fails_to_draw_does_not_fail_the_run(tmp_path, monkeypatch, requires_compiler):
+    def broken(result, theme="auto"):
+        raise ValueError("boom")
+
+    monkeypatch.setattr("fomtools.codegen.generate.result_report_svg", broken)
+    with pytest.warns(UserWarning, match="report card.*boom"):
+        result = _stub_run(tmp_path)
+    assert result.success and result.report_svg is None
+    assert not (tmp_path / REPORT_SVG_NAME).exists()
+
+
+@pytest.mark.requires_compiler
 def test_the_card_shows_the_rounds_of_a_run(tmp_path, monkeypatch, requires_compiler):
     times = {"translated": 100.0, "r1": 50.0, "r2": 50.5}
     result, _, _ = _run(tmp_path, monkeypatch, ["r1", "r2", "r3"], times)
@@ -377,7 +389,8 @@ def test_notebook_display_of_a_result():
     data = re.search(r'src="data:image/svg\+xml;base64,([^"]+)"', shown).group(1)
     svg = base64.b64decode(data).decode("utf-8")
     assert ET.fromstring(svg).get("role") == "img" and "Round 5" in _texts(svg)
-    assert "verified on 60 samples" in shown and "1.52 µs per solve" in shown
+    assert "verified on 60 samples, worst error 4.4e-16" in shown
+    assert "1.52 µs per solve" in shown
     assert "<style" not in shown  # the card's styles stay inside the image
     assert repr(result).startswith("CodegenResult(ir=None, out_dir=")  # the dataclass repr
 
