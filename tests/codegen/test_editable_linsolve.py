@@ -107,3 +107,23 @@ def test_verify_checks_the_solve_only_where_it_is_editable(monkeypatch):
     assert cuda.optimization_editable_paths() == (cuda.solver_source_path(),)
     assert "FOM_VERIFY_LS_" not in cuda._verify_main(ir)
     assert "Edit ONLY" in code_optimization_instructions(ir, cuda)
+
+
+def test_a_relative_output_dir_works_with_benchmarks(tmp_path, monkeypatch, requires_compiler):
+    """The benchmarks run a binary from inside the output dir; a relative output dir
+    must not be resolved twice."""
+    monkeypatch.chdir(tmp_path)
+    case = build_indefinite_kkt(max_iters=40)
+    result = generate_code(
+        case["verifier"],
+        case["next_state"],
+        Path("out") / "kkt",
+        config=case["config"],
+        driver=StubAgentDriver(GOLDEN, extra_sources={LINSOLVE: _same_solve}),
+        name="indef_kkt",
+        code_optimization=True,
+        profile=True,
+        **gate(case),
+    )
+    assert result.success
+    assert result.timing is not None and result.timing.c_initial_us
