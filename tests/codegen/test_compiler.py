@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -73,6 +74,32 @@ def test_no_compiler(fake_path):
     assert fallback_compiler() is None and build_env() is None
 
 
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_blank_cc_is_replaced_by_the_compiler(fake_path, monkeypatch, blank):
+    # make keeps a blank CC (`CC ?= cc` sees it as set), so build_env fills it in.
+    bin_dir = fake_path("cc", "gcc")
+    monkeypatch.setenv("CC", blank)
+    assert find_compiler() == str(bin_dir / "cc")
+    assert build_env()["CC"] == str(bin_dir / "cc")
+    assert build_env({"A": "1", "CC": blank}) == {"A": "1", "CC": str(bin_dir / "cc")}
+    detail = doctor().get("C compiler").detail
+    assert f"CC is set but empty; fomtools runs make with CC={bin_dir}/cc" in detail
+
+
+def test_blank_cc_without_any_compiler_is_removed(fake_path, monkeypatch):
+    fake_path("make")
+    monkeypatch.setenv("CC", "")
+    assert find_compiler() is None
+    assert "CC" not in build_env() and build_env({"A": "1", "CC": ""}) == {"A": "1"}
+
+
+def test_build_env_decides_from_its_env_argument(fake_path, monkeypatch):
+    bin_dir = fake_path("gcc")
+    assert build_env({"CC": "gcc"}) == {"CC": "gcc"}  # no fallback: the env names a compiler
+    monkeypatch.setenv("CC", "gcc")
+    assert build_env({"A": "1"}) == {"A": "1", "CC": str(bin_dir / "gcc")}
+
+
 def test_doctor_reports_the_fallback(fake_path):
     bin_dir = fake_path("clang", "make")
     report = doctor()
@@ -131,3 +158,14 @@ def test_agent_cli_gets_the_fallback(fake_path, tmp_path):
     env = make_agent_driver("claude")._child_env(123)
     proc = popen_in_session([str(agent)], cwd=tmp_path, env=env)
     assert proc.communicate(timeout=60)[0].strip() == f"CC={bin_dir}/gcc DEADLINE=123"
+
+
+@pytest.mark.skipif(MAKE is None, reason="needs make")
+def test_make_gets_a_compiler_for_a_blank_cc(make_dir, tmp_path, monkeypatch):
+    bin_dir = make_dir("cc")
+    monkeypatch.setenv("CC", "")
+    # A plain make keeps the blank CC ...
+    plain = subprocess.run([MAKE, "verify"], cwd=tmp_path, capture_output=True, text=True)
+    assert plain.stdout.strip() == "CC="
+    # ... and the package's checks hand it the compiler the doctor reports.
+    assert run_check(["make", "verify"], tmp_path, 60).stdout.strip() == f"CC={bin_dir}/cc"
