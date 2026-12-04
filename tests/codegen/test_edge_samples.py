@@ -20,6 +20,8 @@ from fomtools.codegen.ir import ParamSpec
 from fomtools.codegen.manifest import MANIFEST_NAME
 from fomtools.codegen.oracle import MAX_EDGE_SAMPLES, edge_param_values
 from fomtools.codegen.targets.embedded_c import EmbeddedCTarget
+from fomtools.codegen.targets.large_scale_cuda import CudaTarget
+from fomtools.codegen.targets.large_scale_openmp import OpenMpTarget
 from tests.codegen.conftest import build_boxqp, gate
 
 BOXQP_GOLDEN = Path(__file__).parent / "golden" / "boxqp" / "embedded_c" / "fom_solver.c"
@@ -152,6 +154,33 @@ def test_the_knob_restores_the_random_samples_exactly():
     header = EmbeddedCTarget(case["config"])._verify_data(ir)
     assert f"#define FOM_NUM_SAMPLES {len(on)}" in header
     assert f"FOM_VERIFY_EXPECTED[{len(on)}][FOM_STATE_DIM]" in header
+
+
+@pytest.mark.parametrize("target_cls", [EmbeddedCTarget, OpenMpTarget, CudaTarget])
+def test_the_benchmark_cycles_over_the_random_samples_only(tmp_path, target_cls):
+    # Edge samples are verify-only: a vertex that runs to max_iters must not
+    # change the timed workload of bench_bin and profile_bin.
+    case, ir = _boxqp()
+    target = target_cls(case["config"])
+    target.scaffold(ir, tmp_path)
+    header = (tmp_path / "test" / "verify_data.h").read_text()
+    n = len(target._sample_params(ir))
+    assert n > 8
+    assert f"#define FOM_NUM_SAMPLES {n}" in header
+    assert "#define FOM_NUM_RANDOM_SAMPLES 8" in header
+
+    bench = (tmp_path / "test" / "bench_main.c").read_text()
+    assert "[s % FOM_NUM_RANDOM_SAMPLES]" in bench
+    assert "s < FOM_NUM_RANDOM_SAMPLES ||" in bench  # the warmup
+    assert "FOM_NUM_SAMPLES" not in bench.replace("FOM_NUM_RANDOM_SAMPLES", "")
+    # The verify binary still runs every sample.
+    assert "s < FOM_NUM_SAMPLES" in (tmp_path / "test" / "verify_main.c").read_text()
+
+    # Without edge samples the two counts agree.
+    off = target_cls(case["config"].model_copy(update={"verify_edge_samples": False}))
+    header = off._verify_data(ir)
+    assert "#define FOM_NUM_SAMPLES 8" in header
+    assert "#define FOM_NUM_RANDOM_SAMPLES 8" in header
 
 
 def _generate(tmp_path, solver, **config):

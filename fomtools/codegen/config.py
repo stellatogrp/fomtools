@@ -241,7 +241,9 @@ class CodegenConfig(BaseModel):
     verify_edge_samples : bool
         Add up to 8 deterministic edge-case parameter instances to the verify
         data: the lower and upper bounds, the midpoint, zero when it is inside
-        the box, mixed vertices and points on a face. Default True.
+        the box, mixed vertices and points on a face. They are verify-only:
+        the benchmark and profile binaries time the random samples alone.
+        Default True.
     seed : int
         RNG seed for reproducible verify-sample generation.
     agent_model : str or None
@@ -304,7 +306,8 @@ class CodegenConfig(BaseModel):
             "Uniform draws almost never reach the points where a projection "
             "saturates or a soft-thresholding switches branch; these do. At most 8 "
             "instances, whatever the parameter dimension, with repeated ones "
-            "dropped. False restores the random samples alone."
+            "dropped. They are verify-only: the benchmark and profile binaries "
+            "time the random samples alone. False restores the random samples alone."
         ),
     )
     seed: int = 0
