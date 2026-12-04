@@ -174,6 +174,10 @@ NOISE_MADS = 2.0
 #: with a fixed 2% tolerance, simulated). The cap is that old fixed tolerance.
 FIRST_ROUND_MAX_LOSS = 0.02
 
+#: Slack of the keep comparison, so that a loss of exactly the band (a ratio
+#: of 1.02 gives a gain of -0.020000000000000018) is kept, as documented.
+_GAIN_SLACK = 1e-9
+
 #: Fewest pairs of successful runs that count as a measurement. The MAD of one
 #: pair is 0, so the rule would decide on a single ratio, and with no real
 #: difference a later round would be kept in 50% of comparisons with one pair,
@@ -286,7 +290,8 @@ def optimization_is_faster(ratio: BenchStats | None, first_round: bool = False) 
       rewrite is kept unless it is measurably slower,
       ``gain >= -min(noise, FIRST_ROUND_MAX_LOSS)``. The cap bounds the loss
       that a noisy measurement can let through: a rewrite whose median is more
-      than 2% slower is reverted however large the noise.
+      than 2% slower is reverted however large the noise; one exactly 2%
+      slower is kept.
 
     Returns ``False`` if the measurement is missing or has fewer than
     ``MIN_PAIRS`` pairs, which is too few to estimate the noise.
@@ -294,7 +299,35 @@ def optimization_is_faster(ratio: BenchStats | None, first_round: bool = False) 
     if ratio is None or ratio.runs < MIN_PAIRS:
         return False
     gain, noise = 1.0 - ratio.median, bench_noise(ratio)
-    return gain >= -min(noise, FIRST_ROUND_MAX_LOSS) if first_round else gain > noise
+    if first_round:
+        return gain >= -min(noise, FIRST_ROUND_MAX_LOSS) - _GAIN_SLACK
+    return gain > noise
+
+
+def _not_kept_log(record, ratio: BenchStats | None, first_round: bool) -> str:
+    """The log line of a round that `optimization_is_faster` reverted."""
+
+    def pct(v):
+        return "n/a" if v is None else f"{100 * v:+.2f}%"
+
+    gain, noise = record.gain, record.noise
+    if ratio is None or ratio.runs < MIN_PAIRS:
+        what = f"could not be measured (fewer than {MIN_PAIRS} successful pairs)"
+    elif first_round:
+        what = "was measurably slower than the translated solver"
+        if gain >= -noise - _GAIN_SLACK:  # inside the noise: the cap reverted it
+            what = (
+                f"was more than {100 * FIRST_ROUND_MAX_LOSS:.0f}% slower than the "
+                "translated solver (the cap of round 1, not the noise, reverted it)"
+            )
+    else:
+        what = "was not measurably faster than the best so far"
+    noise_s = "n/a" if noise is None else f"±{100 * noise:.2f}%"
+    return (
+        f"[optimization round not kept: its build ({record.us_after} us vs "
+        f"{record.us_before} us) {what}: gain {pct(gain)}, noise {noise_s}, "
+        f"{ratio.runs if ratio else 0} of {BENCH_RUNS} pairs]"
+    )
 
 
 def _write_agent_transcripts(out_dir: Path, translate, optimize) -> None:
@@ -833,7 +866,8 @@ def run_code_optimization(
     2. be faster than the best so far, head to head, by more than the measured
        noise (otherwise reverted, and the phase ends). The first round only has
        to be no slower than the translated solver, within the noise and at
-       most 2% (`FIRST_ROUND_MAX_LOSS`), as the single-pass phase always has:
+       most 2% (`FIRST_ROUND_MAX_LOSS`): it is kept unless it is slower by
+       more than min(noise, 2%), as the single-pass phase always has:
        a rewrite of the same speed is kept. Later
        rounds must gain, so that rounds inside the noise cannot add up to a
        slower solver. See `optimization_is_faster`.
@@ -1008,12 +1042,7 @@ def run_code_optimization(
             if ratio:
                 record.gain, record.noise = 1.0 - ratio.median, bench_noise(ratio)
             if not optimization_is_faster(ratio, first_round=index == 1):
-                logs.append(
-                    f"[optimization round not kept: its build ({us_after} us) was not "
-                    f"measurably faster than the best so far ({us_before} us): "
-                    f"gain {record.gain}, noise {record.noise}, "
-                    f"{ratio.runs if ratio else 0} of {BENCH_RUNS} pairs]"
-                )
+                logs.append(_not_kept_log(record, ratio, first_round=index == 1))
                 record.stop_reason = STOP_NOT_FASTER
                 break
             write_editable(candidate)
@@ -1036,8 +1065,8 @@ def run_code_optimization(
         target.scaffold(ir, out_dir)
         raise
     finally:
-        write_editable(best)
         remove_manifest(out_dir)  # none that an agent wrote while it worked
+        write_editable(best)
 
     if rounds:
         progress.round(rounds[-1])

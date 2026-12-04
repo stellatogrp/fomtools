@@ -459,6 +459,17 @@ def test_a_check_within_its_limit_is_unchanged(tmp_path):
     assert late.returncode == TIMEOUT_RETURNCODE != 0
 
 
+def test_a_check_printing_invalid_utf8_gets_a_result_not_an_exception(tmp_path):
+    from fomtools.codegen.proc import TIMEOUT_RETURNCODE, run_check
+
+    write = "import sys; sys.stdout.buffer.write(b'a\\xff\\xfeb'); sys.stdout.flush(); "
+    done = run_check([sys.executable, "-c", write + "sys.exit(1)"], tmp_path, timeout_s=30)
+    assert (done.returncode, done.stdout) == (1, "a��b")
+    hung = run_check([sys.executable, "-c", write + "import time; time.sleep(60)"], tmp_path, 1.0)
+    assert hung.returncode == TIMEOUT_RETURNCODE
+    assert hung.stdout == "a��b"
+
+
 def test_check_timeout_is_a_validated_config_field():
     from pydantic import ValidationError
 
