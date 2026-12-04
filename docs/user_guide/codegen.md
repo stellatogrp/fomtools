@@ -508,6 +508,9 @@ grow with the parameter dimension. The reported "worst max-abs error over N
 samples" and the manifest count them, so a default run reports up to 16 samples.
 The recorded outputs on this page that show 8 predate the edge cases.
 `CodegenConfig(verify_edge_samples=False)` restores the random draws alone.
+The edge samples are verify-only: the benchmark and profile binaries
+(`make bench`, `make profile`) cycle over the random draws alone, so a vertex
+that runs to the iteration limit does not change the timed workload.
 
 A vertex of the box can be an instance with no solution. With CVXPYgen, for
 example, the box holds the propagated bounds of `q`, `b` and `u`, and its corners

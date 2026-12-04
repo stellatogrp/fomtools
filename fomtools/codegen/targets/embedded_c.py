@@ -2395,6 +2395,8 @@ class EmbeddedCTarget(TargetDescriptor):
     def _verify_data(self, ir: FomIR) -> str:
         samples = self._sample_params(ir)
         n = len(samples)
+        # Benchmark workload: the random draws only (all samples if there are none).
+        n_random = min(self.config.num_verify_samples, n) or n
         lines = [
             "#ifndef FOM_VERIFY_DATA_H",
             "#define FOM_VERIFY_DATA_H",
@@ -2402,6 +2404,9 @@ class EmbeddedCTarget(TargetDescriptor):
             '#include "fom_workspace.h"',
             "",
             f"#define FOM_NUM_SAMPLES {n}",
+            "/* The random draws come first; the edge samples after them are verify-only:",
+            "   the benchmark and profile binaries cycle over the random ones alone. */",
+            f"#define FOM_NUM_RANDOM_SAMPLES {n_random}",
             "",
         ]
         for p in ir.params:
@@ -2775,7 +2780,7 @@ class EmbeddedCTarget(TargetDescriptor):
         for p in ir.params:
             set_params.append(
                 f"        for (j = 0; j < FOM_PARAM_{p.name.upper()}_DIM; ++j)\n"
-                f"            params.{p.name}[j] = FOM_VERIFY_{p.name.upper()}[s % FOM_NUM_SAMPLES][j];"
+                f"            params.{p.name}[j] = FOM_VERIFY_{p.name.upper()}[s % FOM_NUM_RANDOM_SAMPLES][j];"
             )
         set_block = "\n".join(set_params)
         return "\n".join(
@@ -2792,7 +2797,9 @@ class EmbeddedCTarget(TargetDescriptor):
                 "   timed solving (at least FOM_BENCH_MIN_SOLVES, at most",
                 "   FOM_BENCH_MAX_SOLVES). Timing by duration, not by count, keeps a fast",
                 "   solver's mean from resting on a few milliseconds of noise and a slow",
-                "   one from using up a caller's time budget. Prints a parseable BENCH",
+                "   one from using up a caller's time budget. It cycles over the random",
+                "   verify samples only (FOM_NUM_RANDOM_SAMPLES): the edge samples check",
+                "   correctness and are not part of the timed workload. Prints a parseable BENCH",
                 "   line and, when built with -DFOM_PROFILE, a per-region PROF breakdown. */",
                 "#define FOM_BENCH_MAX_SOLVES 100000000",
                 "#define FOM_BENCH_MIN_SOLVES 5",
@@ -2812,9 +2819,9 @@ class EmbeddedCTarget(TargetDescriptor):
                 "    fom_set_default_settings(&settings);",
                 "    fom_setup(&work, &settings);",
                 "",
-                "    /* warmup: every sample once, then until FOM_BENCH_WARMUP_NS has passed */",
+                "    /* warmup: every random sample once, then until FOM_BENCH_WARMUP_NS has passed */",
                 "    double warm0 = fom_now_ns();",
-                "    for (s = 0; s < FOM_NUM_SAMPLES || (argc <= 1 && fom_now_ns() - warm0 < FOM_BENCH_WARMUP_NS); ++s) {",
+                "    for (s = 0; s < FOM_NUM_RANDOM_SAMPLES || (argc <= 1 && fom_now_ns() - warm0 < FOM_BENCH_WARMUP_NS); ++s) {",
                 set_block,
                 "        fom_update_params(&work, &params);",
                 "        fom_solve(&work);",
