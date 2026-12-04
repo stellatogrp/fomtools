@@ -26,6 +26,7 @@ from pathlib import Path
 from fomtools.codegen.proc import (
     FALLBACK_COMPILERS,
     TIMEOUT_RETURNCODE,
+    blank_cc,
     fallback_compiler,
     find_compiler,
     run_check,
@@ -194,7 +195,12 @@ def _compiler_check(compiler: str | None, cwd: str) -> Check:
     if compiler is not None:
         check = _tool("Build tools", "C compiler", compiler, cwd, "", MISSING)
         note = f"  (CC={cc})" if cc else ""
-        if fallback_compiler():
+        if blank_cc():
+            note = (
+                f"  (CC is set but empty; fomtools runs make with CC={compiler}, "
+                "and a `make` you run yourself needs CC unset or set to a compiler)"
+            )
+        elif fallback_compiler():
             note = (
                 f"  (fallback: no `cc` on PATH; fomtools runs make with CC={compiler}, "
                 "and so must a `make` you run yourself)"
