@@ -410,7 +410,8 @@ is one minus their median. The *noise* is twice their median absolute deviation
 
 The 2% cap in round 1 bounds the loss that noisy timings can let through. A
 band that only follows the noise would keep a rewrite that is really 5% slower
-in about 1 comparison in 4 when single timings vary by 2%.
+in about 1 comparison in 4 when single timings vary by 2%. A rewrite exactly 2%
+slower is kept; one slower by more than 2% is reverted however large the noise.
 
 A rewrite that is not kept, or fails verification, is reverted, and the phase
 ends. A kept round whose gain is below `agent_optimize_min_gain`, or inside the
@@ -419,7 +420,9 @@ five pairs put the median ratio outside the noise band on a given side in fewer
 than 1 comparison in 10 (the old rule kept such a later round half the time); a
 gain of three times the run-to-run noise of one timing is detected about 9 times
 in 10. A line `not measurably faster` in the verbose output marks a rewrite whose
-median time was lower, but by less than the noise. A round with fewer than four
+median time was lower, but by less than the noise. In round 1 the line says
+whether the rewrite was measurably slower or was reverted by the 2% cap rather
+than by the noise. Gain and noise print as percentages. A round with fewer than four
 pairs of successful runs is not kept: too few to estimate the noise.
 
 `OPTIMIZATIONS.md` reports each side as `median ± MAD (fastest to slowest)`, next

@@ -371,8 +371,9 @@ class CodegenConfig(BaseModel):
             "profile; the pipeline re-verifies and benchmarks it head to head "
             "against that solver, and keeps it only if it is faster by more than "
             "the measured noise (the first round: unless it is slower by more than "
-            "the noise). The phase ends early when a round fails its gates, is not "
-            "faster, or gains less than agent_optimize_min_gain. One round is the "
+            "min(noise, 2%); the 2% cap is FIRST_ROUND_MAX_LOSS). The phase ends early "
+            "when a round fails its gates, is not faster, or gains less than "
+            "agent_optimize_min_gain. One round is the "
             "single-pass behavior."
         ),
     )
