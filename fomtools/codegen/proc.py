@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 #: Default limit, in seconds, of one check (`CodegenConfig.check_timeout_s`).
@@ -29,39 +30,61 @@ TIMEOUT_RETURNCODE = 124
 FALLBACK_COMPILERS = ("gcc", "clang")
 
 
-def fallback_compiler() -> str | None:
+def _cc_words(env: Mapping[str, str] | None = None) -> list[str]:
+    """The words of ``$CC`` in ``env`` (``None``: this process's); none when unset or blank."""
+    return (os.environ if env is None else env).get("CC", "").split()
+
+
+def fallback_compiler(env: Mapping[str, str] | None = None) -> str | None:
     """The compiler used in place of a missing ``cc``, or ``None`` when none is needed.
 
     A bare ``make`` builds with ``$CC``, else ``cc`` (``CC ?= cc``). Only with
-    ``$CC`` unset and no ``cc`` on PATH is another compiler looked for: the first
-    of `FALLBACK_COMPILERS` that is on PATH. A ``$CC`` that does not resolve gets
-    no fallback, since it is what the user asked for.
+    ``$CC`` unset (or blank) in ``env`` and no ``cc`` on PATH is another compiler
+    looked for: the first of `FALLBACK_COMPILERS` that is on PATH. A ``$CC`` that
+    does not resolve gets no fallback, since it is what the user asked for.
     """
-    if os.environ.get("CC", "").split() or shutil.which("cc"):
+    if _cc_words(env) or shutil.which("cc"):
         return None
     return next((path for path in map(shutil.which, FALLBACK_COMPILERS) if path), None)
 
 
-def find_compiler() -> str | None:
+def find_compiler(env: Mapping[str, str] | None = None) -> str | None:
     """The C compiler the package builds with, or ``None``.
 
-    ``$CC`` when it is set, else ``cc``, else `fallback_compiler`. The first two
-    are what a bare ``make`` uses; `build_env` hands the third to ``make``.
+    ``$CC`` in ``env`` (``None``: this process's) when it is set and not blank,
+    else ``cc``, else `fallback_compiler`. `build_env` makes ``make`` use the same.
     """
-    words = os.environ.get("CC", "").split() or ["cc"]
-    return shutil.which(words[0]) or fallback_compiler()
+    words = _cc_words(env) or ["cc"]
+    return shutil.which(words[0]) or fallback_compiler(env)
+
+
+def blank_cc(env: Mapping[str, str] | None = None) -> bool:
+    """Whether ``CC`` is set but empty or whitespace in ``env`` (``None``: this process's).
+
+    ``make`` treats such a ``CC`` as set, so ``CC ?= cc`` keeps it and every
+    build runs with an empty ``$(CC)``.
+    """
+    cc = (os.environ if env is None else env).get("CC")
+    return cc is not None and not cc.split()
 
 
 def build_env(env: dict[str, str] | None = None) -> dict[str, str] | None:
-    """``env`` (``None``: this process's) with ``CC`` set to `fallback_compiler`.
+    """``env`` (``None``: this process's) with ``CC`` set to the compiler `find_compiler` returns.
 
-    Returned unchanged when no fallback is taken, so that ``make`` reads ``$CC``
-    or its own default as usual.
+    ``CC`` is set when ``env`` has a blank ``CC`` (see `blank_cc`) or when
+    `fallback_compiler` is taken; a blank ``CC`` with no compiler at all is
+    removed, so ``make`` uses its default. Otherwise ``env`` is returned
+    unchanged, so that ``make`` reads ``$CC`` or its own default as usual.
     """
-    cc = fallback_compiler()
+    base = os.environ if env is None else env
+    if blank_cc(base):
+        cc = find_compiler(base)
+        rest = {key: value for key, value in base.items() if key != "CC"}
+        return rest if cc is None else {**rest, "CC": cc}
+    cc = fallback_compiler(base)
     if cc is None:
         return env
-    return {**(os.environ if env is None else env), "CC": cc}
+    return {**base, "CC": cc}
 
 
 def decode_stream(stream) -> str:
