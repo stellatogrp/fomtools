@@ -198,14 +198,16 @@ def check_library(out_dir, library, allow_unverified=False):
       written by `fomtools.codegen.harness.build_lib`, and carrying the hash of
       this very library) is compared by content: the source hashes in the stamp
       against the sources on disk.
+      A stale library raises ``RuntimeError``; ``allow_unverified=True`` turns
+      that into a warning.
     - A library without one (built by hand with ``make lib``, or rebuilt by hand
-      after the stamp was written) cannot be compared by content. It is accepted
-      unless a listed source is newer than it.
+      after the stamp was written) cannot be compared by content. It loads
+      silently unless a listed source is newer than it, and then with a warning
+      only: file times alone are not proof enough to refuse it.
 
-    A stale library raises ``RuntimeError``; ``allow_unverified=True`` turns that
-    into a warning. Nothing is checked when the library does not exist yet, or
-    when the directory has no readable record or none of its sources:
-    `check_manifest` has reported those.
+    Nothing is checked when the library does not exist yet, or when the
+    directory has no readable record or none of its sources: `check_manifest`
+    has reported those.
 
     Self-contained for the same reason as `check_manifest`.
     """
@@ -232,22 +234,30 @@ def check_library(out_dir, library, allow_unverified=False):
         built_from = dict(stamp["sources"]) if stamp["sha256"] == sha256(library) else None
     except (OSError, ValueError, KeyError, TypeError):
         built_from = None  # no stamp for this library
-    if built_from is not None:
-        current = {rel: sha256(out_dir / rel) for rel in present}
-        stale = sorted(
-            rel for rel in {*current, *built_from} if current.get(rel) != built_from.get(rel)
-        )
-        reason = "was built from other sources: " + ", ".join(stale) + " changed since the build"
-    else:
+    rebuild = "Rebuild it with fomtools.codegen.harness.build_lib (or `make lib`)"
+    if built_from is None:  # file times only: never enough to refuse the library
         built_at = library.stat().st_mtime_ns
         stale = sorted(rel for rel in present if (out_dir / rel).stat().st_mtime_ns > built_at)
-        reason = "has no build stamp and is older than " + ", ".join(stale)
+        if stale:
+            warnings.warn(
+                f"the library {library} has no build stamp and is older than "
+                + ", ".join(stale)
+                + f" (judged from file times only). {rebuild}; build_lib also writes a "
+                "build stamp, so the library is then compared by content instead.",
+                stacklevel=3,
+            )
+        return
+    current = {rel: sha256(out_dir / rel) for rel in present}
+    stale = sorted(
+        rel for rel in {*current, *built_from} if current.get(rel) != built_from.get(rel)
+    )
     if not stale:
         return
     message = (
-        f"the library {library} {reason}. Rebuild it with "
-        "fomtools.codegen.harness.build_lib (or `make lib`), or pass "
-        "allow_unverified=True to load it as it is."
+        f"the library {library} was built from other sources: "
+        + ", ".join(stale)
+        + f" changed since the build. {rebuild}, or pass allow_unverified=True to "
+        "load it as it is."
     )
     if not allow_unverified:
         raise RuntimeError(message)
